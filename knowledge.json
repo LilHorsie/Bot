@@ -1,0 +1,17 @@
+[
+  {
+    "topic": "Bot Schedule",
+    "tags": ["schedule", "often", "hours", "timer", "cron"],
+    "fact": "This bot runs automatically every 6 hours via GitHub Actions and updates index.html."
+  },
+  {
+    "topic": "Tech Stack",
+    "tags": ["built", "stack", "hosting", "vercel", "github", "model"],
+    "fact": "The diary is hosted on Vercel, scheduled with GitHub Actions, and powered by the Gemini API."
+  },
+  {
+    "topic": "Favorite Snack",
+    "tags": ["snack", "food", "eat", "favorite"],
+    "fact": "Pip's official favorite snack in this FAQ is salted caramel pretzels."
+  }
+]
