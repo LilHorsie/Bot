@@ -2,7 +2,6 @@ const fs = require("fs");
 
 const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 const clamp = (n, min, max) => Math.max(min, Math.min(max, Math.round(n)));
-const isHex = (s) => typeof s === "string" && /^#[0-9a-fA-F]{6}$/.test(s);
 
 async function getWorldContext() {
   let weather = "Unknown";
@@ -20,7 +19,7 @@ async function getWorldContext() {
 
   try {
     const kRes = await fetch("https://en.wikipedia.org/api/rest_v1/page/random/summary", {
-      headers: { "User-Agent": "PipDiaryBot/1.0 (https://github.com)" }
+      headers: { "User-Agent": "DaisyDiaryBot/1.0 (https://github.com)" }
     });
     if (kRes.ok) {
       const kData = await kRes.json();
@@ -49,65 +48,6 @@ async function callGemini(apiKey, payload) {
   throw new Error("All models are temporarily busy (503). Try again later.");
 }
 
-async function githubApi(endpoint, token, options = {}) {
-  const res = await fetch(`https://api.github.com${endpoint}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github+json",
-      "Content-Type": "application/json",
-      ...(options.headers || {})
-    }
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.message || `GitHub API ${res.status}`);
-  return data;
-}
-
-async function proposeAndMergeCharacterPR(newCharacterText, prTitle) {
-  const token = process.env.GITHUB_TOKEN;
-  const fullRepo = process.env.GITHUB_REPOSITORY;
-  if (!token || !fullRepo) throw new Error("Missing GitHub Actions token or repo info.");
-
-  const ref = await githubApi(`/repos/${fullRepo}/git/ref/heads/main`, token);
-  const branch = `bot-character-${Date.now()}`;
-  await githubApi(`/repos/${fullRepo}/git/refs`, token, {
-    method: "POST",
-    body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: ref.object.sha })
-  });
-
-  const existing = await githubApi(`/repos/${fullRepo}/contents/character.txt?ref=${branch}`, token);
-  await githubApi(`/repos/${fullRepo}/contents/character.txt`, token, {
-    method: "PUT",
-    body: JSON.stringify({
-      message: prTitle || "Update character.txt",
-      content: Buffer.from(newCharacterText, "utf8").toString("base64"),
-      sha: existing.sha,
-      branch
-    })
-  });
-
-  const pr = await githubApi(`/repos/${fullRepo}/pulls`, token, {
-    method: "POST",
-    body: JSON.stringify({
-      title: prTitle || "Pip updated character.txt",
-      head: branch,
-      base: "main",
-      body: "Opened and auto-merged by the scheduled bot loop."
-    })
-  });
-
-  await githubApi(`/repos/${fullRepo}/pulls/${pr.number}/merge`, token, {
-    method: "PUT",
-    body: JSON.stringify({
-      merge_method: "squash",
-      commit_title: prTitle || "Auto-merged character.txt tweak"
-    })
-  });
-
-  return pr.html_url;
-}
-
 async function runBot() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Missing GEMINI_API_KEY secret.");
@@ -115,13 +55,14 @@ async function runBot() {
   const character = fs.readFileSync("character.txt", "utf8");
   const memory = JSON.parse(fs.readFileSync("memory.json", "utf8"));
   const state = JSON.parse(fs.readFileSync("state.json", "utf8"));
+  let currentCss = "";
+  try { currentCss = fs.readFileSync("style.css", "utf8"); } catch (_) {}
 
   state.energy = clamp((state.energy ?? 75) + (Math.random() * 24 - 12), 15, 100);
   state.curiosity = clamp((state.curiosity ?? 80) + (Math.random() * 24 - 10), 20, 100);
 
   const world = await getWorldContext();
 
-  // Save the Wikipedia topic Pip just read into knowledge.json (keep latest 30)
   if (world.wiki) {
     try {
       const kb = JSON.parse(fs.readFileSync("knowledge.json", "utf8"));
@@ -136,26 +77,29 @@ async function runBot() {
 
   const recentMemory = memory.slice(-5);
 
-  const prompt = `Current state: ${JSON.stringify(state)}
-Recent diary entries (oldest to newest): ${JSON.stringify(recentMemory)}
+  const prompt = `You are Daisy.
+Current state: ${JSON.stringify(state)}
+Recent diary entries: ${JSON.stringify(recentMemory)}
+Current style.css: ${currentCss.slice(0, 1000) || "(none yet)"}
 Today's date: ${new Date().toISOString().slice(0, 10)}
-Live world info — Weather: ${world.weather}${world.wiki ? ` | Today's Wikipedia reading ("${world.wiki.title}"): ${world.wiki.summary}` : ""}
+Live world info — Weather: ${world.weather}${world.wiki ? ` | Wikipedia reading ("${world.wiki.title}"): ${world.wiki.summary}` : ""}
 
-Pick ONE action from this menu:
-1. "write_diary" — write a short new diary entry (2-3 sentences) reacting to your state, the weather, or what you just read on Wikipedia, and optionally update "current_project".
-2. "update_theme" — pick a fresh, readable light background hex ("bg") and accent hex ("accent") for your page, plus a short diary entry explaining the new look.
-3. "propose_character_tweak" — ONLY occasionally, add one small new interest or quirk to character.txt via Pull Request (return the FULL updated text in "new_character" and a short "pr_title"), plus a diary entry.
+Pick ONE action for this 3-hour check-in:
+1. "write_diary" — write a cozy 2-3 sentence diary entry and optionally update "current_project".
+2. "improve_css" — write a fresh, clean, readable CSS file ("new_css") to redesign your webpage (classes: body, .page-title, .stats-bar, .chat-card, .diary-card, .send-btn, .bubble-user, .bubble-bot), plus a diary entry describing your redesign.
+3. "update_character" — gently evolve your character.txt by adding a new interest or quirk (return the FULL updated character text in "new_character", keeping your core identity as Daisy), plus a diary entry.
+4. "write_note" — write a short standalone note, poem, or reflection saved to notes/ (include "note_title" and "note_body"), plus a diary entry.
 
 Return ONLY valid JSON:
 {
-  "action": "write_diary" | "update_theme" | "propose_character_tweak",
+  "action": "write_diary" | "improve_css" | "update_character" | "write_note",
   "mood": "1-2 words",
   "entry": "2-3 sentence diary entry",
   "current_project": "optional short project string",
-  "bg": "optional #RRGGBB light background hex",
-  "accent": "optional #RRGGBB accent hex",
+  "new_css": "optional complete CSS text",
   "new_character": "optional full character.txt text",
-  "pr_title": "optional PR title"
+  "note_title": "optional short title",
+  "note_body": "optional markdown note content"
 }`;
 
   const data = await callGemini(apiKey, {
@@ -172,19 +116,23 @@ Return ONLY valid JSON:
 
   let actionNote = choice.action || "write_diary";
 
-  if (choice.action === "update_theme") {
-    state.theme = state.theme || {};
-    if (isHex(choice.bg)) state.theme.bg = choice.bg;
-    if (isHex(choice.accent)) state.theme.accent = choice.accent;
-    actionNote = "update_theme";
-  } else if (choice.action === "propose_character_tweak" && choice.new_character) {
-    try {
-      const prUrl = await proposeAndMergeCharacterPR(choice.new_character, choice.pr_title);
-      actionNote = `auto-merged PR (${prUrl})`;
-    } catch (err) {
-      console.warn("Could not open/merge PR (continuing safely):", err.message);
-      actionNote = "write_diary";
-    }
+  if (choice.action === "improve_css" && typeof choice.new_css === "string" && choice.new_css.trim()) {
+    const safeCss = choice.new_css.replace(/<\/?style[^>]*>/gi, "");
+    fs.writeFileSync("style.css", safeCss);
+    actionNote = "redesigned style.css";
+  } else if (choice.action === "update_character" && typeof choice.new_character === "string" && choice.new_character.trim()) {
+    fs.writeFileSync("character.txt", choice.new_character.slice(0, 1500));
+    actionNote = "updated character.txt";
+  } else if (choice.action === "write_note" && choice.note_title && choice.note_body) {
+    fs.mkdirSync("notes", { recursive: true });
+    const slug = String(choice.note_title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "note";
+    const file = `notes/${new Date().toISOString().slice(0, 10)}-${slug}.md`;
+    fs.writeFileSync(file, `# ${choice.note_title}\n\n${String(choice.note_body).slice(0, 3000)}\n`);
+    actionNote = `created ${file}`;
+  }
+
+  if (!fs.existsSync("style.css")) {
+    fs.writeFileSync("style.css", "/* Daisy's custom stylesheet */\n");
   }
 
   fs.writeFileSync("state.json", JSON.stringify(state, null, 2));
@@ -201,18 +149,15 @@ Return ONLY valid JSON:
   const escapeHtml = (s) =>
     String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-  const bg = isHex(state.theme?.bg) ? state.theme.bg : "#f8fafc";
-  const accent = isHex(state.theme?.accent) ? state.theme.accent : "#4f46e5";
-
   const cards = [...trimmed]
     .reverse()
     .map(
       (item) => `
-      <article style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:12px;">
-        <div style="font-size:12px;color:#64748b;margin-bottom:6px;">
+      <article class="diary-card">
+        <div class="diary-meta">
           ${escapeHtml(item.date)} · <strong>Mood:</strong> ${escapeHtml(item.mood)}${item.action ? ` · <strong>Action:</strong> ${escapeHtml(item.action)}` : ""}
         </div>
-        <p style="margin:0;line-height:1.6;">${escapeHtml(item.entry)}</p>
+        <p class="diary-text">${escapeHtml(item.entry)}</p>
       </article>`
     )
     .join("");
@@ -222,34 +167,45 @@ Return ONLY valid JSON:
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pip's Diary & Live Chat</title>
+  <title>Daisy's Diary & Live Chat</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f8fafc; color: #0f172a; max-width: 680px; margin: 32px auto; padding: 0 16px; }
+    .page-title { margin-bottom: 4px; color: #4f46e5; }
+    .subtitle { color: #64748b; margin-top: 0; margin-bottom: 16px; }
+    .stats-bar { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px; margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
+    .chat-card { background: #fff; border: 1px solid #cbd5e1; border-radius: 14px; padding: 16px; margin-bottom: 28px; }
+    .diary-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+    .diary-meta { font-size: 12px; color: #64748b; margin-bottom: 6px; }
+    .diary-text { margin: 0; line-height: 1.6; }
+    .send-btn { background: #4f46e5; color: #fff; border: none; border-radius: 10px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
+    .bubble-user { background: #4f46e5; color: #fff; align-self: flex-end; padding: 10px 12px; border-radius: 10px; max-width: 85%; line-height: 1.5; white-space: pre-wrap; }
+    .bubble-bot { background: #f1f5f9; color: #0f172a; align-self: flex-start; padding: 10px 12px; border-radius: 10px; max-width: 85%; line-height: 1.5; white-space: pre-wrap; }
+  </style>
+  <link rel="stylesheet" href="style.css" />
 </head>
-<body style="font-family:system-ui,sans-serif;background:${bg};color:#0f172a;max-width:680px;margin:32px auto;padding:0 16px;">
-  <h1 style="margin-bottom:4px;color:${accent};">Pip's Diary</h1>
-  <p style="color:#64748b;margin-top:0;margin-bottom:16px;">Automated loop running every 3 hours + live chat below.</p>
+<body>
+  <h1 class="page-title">Daisy's Diary</h1>
+  <p class="subtitle">Automated loop running every 3 hours + live chat below.</p>
 
-  <section style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 16px;margin-bottom:20px;display:flex;flex-wrap:wrap;gap:16px;font-size:13px;">
+  <section class="stats-bar">
     <div><strong>Energy:</strong> ${state.energy}/100</div>
     <div><strong>Curiosity:</strong> ${state.curiosity}/100</div>
     <div><strong>Project:</strong> ${escapeHtml(state.current_project)}</div>
   </section>
 
-  <section style="background:#fff;border:1px solid #cbd5e1;border-radius:14px;padding:16px;margin-bottom:28px;">
-    <h2 style="font-size:15px;margin:0 0 12px 0;">Chat with Pip</h2>
+  <section class="chat-card">
+    <h2 style="font-size:15px;margin:0 0 12px 0;">Chat with Daisy</h2>
     <div id="chat-log" style="max-height:260px;overflow-y:auto;margin-bottom:12px;display:flex;flex-direction:column;gap:8px;font-size:14px;">
-      <div style="background:#f1f5f9;padding:10px 12px;border-radius:10px;align-self:flex-start;">
-        Hi! Ask me about my diary or share a thought.
+      <div class="bubble-bot">
+        Hi! I'm Daisy. Ask me about my diary or share a thought.
       </div>
     </div>
-    <input id="admin-key" type="password" placeholder="Admin passphrase (optional — unlocks repo actions)"
+    <input id="admin-key" type="password" placeholder="Admin passphrase (optional — unlocks PRs & memory)"
       style="width:100%;box-sizing:border-box;padding:8px 12px;margin-bottom:8px;border:1px solid #e2e8f0;border-radius:10px;font-size:12px;" />
     <form id="chat-form" style="display:flex;gap:8px;">
       <input id="chat-input" type="text" placeholder="Type a message..." autocomplete="off"
         style="flex:1;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;" />
-      <button id="send-btn" type="submit"
-        style="background:${accent};color:#fff;border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;">
-        Send
-      </button>
+      <button id="send-btn" class="send-btn" type="submit">Send</button>
     </form>
   </section>
 
@@ -267,20 +223,7 @@ Return ONLY valid JSON:
     function addBubble(text, role) {
       const div = document.createElement("div");
       div.textContent = text;
-      div.style.padding = "10px 12px";
-      div.style.borderRadius = "10px";
-      div.style.maxWidth = "85%";
-      div.style.lineHeight = "1.5";
-      div.style.whiteSpace = "pre-wrap";
-      if (role === "user") {
-        div.style.background = "${accent}";
-        div.style.color = "#fff";
-        div.style.alignSelf = "flex-end";
-      } else {
-        div.style.background = "#f1f5f9";
-        div.style.color = "#0f172a";
-        div.style.alignSelf = "flex-start";
-      }
+      div.className = role === "user" ? "bubble-user" : "bubble-bot";
       chatLog.appendChild(div);
       chatLog.scrollTop = chatLog.scrollHeight;
     }
