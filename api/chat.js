@@ -1,7 +1,24 @@
 const fs = require("fs");
 const path = require("path");
 
-const ALLOWED_PR_FILES = ["character.txt", "README.md", "style.css", "bot.js"];
+const ALLOWED_PR_FILES = ["character.txt", "README.md", "style.css"];
+const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
+async function callGemini(apiKey, payload) {
+  for (const model of MODELS) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) return await res.json();
+    if (res.status !== 503 && res.status !== 429) {
+      throw new Error(`API error (${model}): ${res.status} ${await res.text()}`);
+    }
+  }
+  throw new Error("All models are temporarily busy (503). Please try again in a minute.");
+}
 
 async function githubApi(endpoint, token, options = {}) {
   const res = await fetch(`https://api.github.com${endpoint}`, {
@@ -48,13 +65,19 @@ async function openPullRequest(owner, repo, token, filePath, newContent, prTitle
     body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: ref.object.sha })
   });
 
-  const existing = await githubApi(`/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`, token);
+  // Check if file already exists (if not, create it cleanly without throwing 404)
+  let existingSha;
+  try {
+    const existing = await githubApi(`/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`, token);
+    existingSha = existing.sha;
+  } catch (_) {}
+
   await githubApi(`/repos/${owner}/${repo}/contents/${filePath}`, token, {
     method: "PUT",
     body: JSON.stringify({
       message: prTitle || `Update ${filePath}`,
       content: Buffer.from(newContent, "utf8").toString("base64"),
-      sha: existing.sha,
+      ...(existingSha ? { sha: existingSha } : {}),
       branch
     })
   });
@@ -116,21 +139,13 @@ Only use "save_memory" or "propose_edit" when the admin explicitly asks you to s
       { role: "user", parts: [{ text: message }] }
     ];
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
-    const apiRes = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemText }] },
-        contents,
-        ...(isAdmin ? { generationConfig: { responseMimeType: "application/json" } } : {})
-      })
+    const data = await callGemini(apiKey, {
+      systemInstruction: { parts: [{ text: systemText }] },
+      contents,
+      ...(isAdmin ? { generationConfig: { responseMimeType: "application/json" } } : {})
     });
 
-    if (!apiRes.ok) return res.status(apiRes.status).json({ error: await apiRes.text() });
-    const data = await apiRes.json();
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No reply generated.";
-
     if (!isAdmin) return res.status(200).json({ reply: rawText });
 
     const parsed = JSON.parse(rawText);
