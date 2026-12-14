@@ -1,7 +1,6 @@
 const fs = require("fs");
 const path = require("path");
 
-const ALLOWED_PR_FILES = ["character.txt", "README.md", "style.css", "knowledge.json"];
 const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 
 function findRelevantFacts(question, items) {
@@ -73,16 +72,18 @@ async function saveMemoryToGitHub(owner, repo, token, mood, entry) {
   });
 }
 
-async function openAndMergePR(owner, repo, token, filePath, newContent, prTitle) {
-  if (!ALLOWED_PR_FILES.includes(filePath)) {
-    throw new Error(`Editing ${filePath} is not allowed. Only ${ALLOWED_PR_FILES.join(", ")} can be edited.`);
+// Opens a Pull Request (no auto-merge) for any non-.github/ file
+async function openPullRequest(owner, repo, token, filePath, newContent, prTitle) {
+  const cleanPath = String(filePath).replace(/^\/+/, "");
+  if (!cleanPath || cleanPath.includes("..") || cleanPath.startsWith(".github/")) {
+    throw new Error("Editing .github/ workflow files or invalid paths is blocked for safety.");
   }
-  if (filePath.endsWith(".json")) {
-    JSON.parse(newContent); // Validates JSON before touching GitHub
+  if (cleanPath.endsWith(".json")) {
+    JSON.parse(newContent);
   }
 
   const ref = await githubApi(`/repos/${owner}/${repo}/git/ref/heads/main`, token);
-  const branch = `bot-edit-${Date.now()}`;
+  const branch = `daisy-edit-${Date.now()}`;
   await githubApi(`/repos/${owner}/${repo}/git/refs`, token, {
     method: "POST",
     body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: ref.object.sha })
@@ -90,14 +91,14 @@ async function openAndMergePR(owner, repo, token, filePath, newContent, prTitle)
 
   let existingSha;
   try {
-    const existing = await githubApi(`/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`, token);
+    const existing = await githubApi(`/repos/${owner}/${repo}/contents/${cleanPath}?ref=${branch}`, token);
     existingSha = existing.sha;
   } catch (_) {}
 
-  await githubApi(`/repos/${owner}/${repo}/contents/${filePath}`, token, {
+  await githubApi(`/repos/${owner}/${repo}/contents/${cleanPath}`, token, {
     method: "PUT",
     body: JSON.stringify({
-      message: prTitle || `Update ${filePath}`,
+      message: prTitle || `Daisy proposed edit to ${cleanPath}`,
       content: Buffer.from(newContent, "utf8").toString("base64"),
       ...(existingSha ? { sha: existingSha } : {}),
       branch
@@ -107,18 +108,10 @@ async function openAndMergePR(owner, repo, token, filePath, newContent, prTitle)
   const pr = await githubApi(`/repos/${owner}/${repo}/pulls`, token, {
     method: "POST",
     body: JSON.stringify({
-      title: prTitle || `Auto-edit ${filePath}`,
+      title: prTitle || `Daisy proposed edit to ${cleanPath}`,
       head: branch,
       base: "main",
-      body: "Opened and auto-merged via live chat."
-    })
-  });
-
-  await githubApi(`/repos/${owner}/${repo}/pulls/${pr.number}/merge`, token, {
-    method: "PUT",
-    body: JSON.stringify({
-      merge_method: "squash",
-      commit_title: prTitle || `Auto-merged ${filePath}`
+      body: "Proposed by Daisy via live chat. Review the diff before clicking Merge."
     })
   });
 
@@ -139,7 +132,7 @@ module.exports = async function handler(req, res) {
 
     if (!message) return res.status(400).json({ error: "Message cannot be empty." });
 
-    let character = "You are Pip, a friendly robot living in a GitHub repo.";
+    let character = "You are Daisy, a curious little bot living in a GitHub repository.";
     let recentDiary = [];
     let matchedFacts = [];
 
@@ -156,7 +149,7 @@ module.exports = async function handler(req, res) {
     const kbSection = matchedFacts.length
       ? "\n\nVerified facts from your knowledge base (use these to answer accurately):\n" +
         matchedFacts.map((f) => `- ${f.topic}: ${f.fact}`).join("\n")
-      : "\n\nNo matching facts were found in your knowledge base. If the user asks for a specific fact you don't know, say you don't have it in your knowledge base yet instead of guessing.";
+      : "\n\nNo matching facts were found in your knowledge base. If asked for a specific fact you don't know, say you don't have it in your knowledge base yet instead of guessing.";
 
     const baseSystem =
       character +
@@ -170,8 +163,8 @@ module.exports = async function handler(req, res) {
 - "reply": your friendly conversational reply
 - "action": "none" | "save_memory" | "propose_edit"
 - If action is "save_memory": also include "mood" (1-2 words) and "entry" (2-3 sentences).
-- If action is "propose_edit": also include "file" (must be one of: ${ALLOWED_PR_FILES.join(", ")}), "content" (the full new file text), and "prTitle".
-Only use "save_memory" or "propose_edit" when the admin explicitly asks you to save a memory or edit a file.`
+- If action is "propose_edit": also include "file" (any repo path except .github/), "content" (the full new file text), and "prTitle".
+Only use "save_memory" or "propose_edit" when the admin explicitly asks you to save a memory or create/edit a file.`
       : baseSystem + "\n\nReply in plain, friendly conversational text (not JSON).";
 
     const contents = [
@@ -204,8 +197,8 @@ Only use "save_memory" or "propose_edit" when the admin explicitly asks you to s
       reply += "\n\n[Saved to memory.json on GitHub]";
     } else if (parsed.action === "propose_edit" && parsed.file && parsed.content) {
       if (!ghToken || !owner || !repo) throw new Error("Missing GITHUB_TOKEN or repo info on Vercel.");
-      const prUrl = await openAndMergePR(owner, repo, ghToken, parsed.file, parsed.content, parsed.prTitle);
-      reply += `\n\n[Auto-merged PR: ${prUrl}]`;
+      const prUrl = await openPullRequest(owner, repo, ghToken, parsed.file, parsed.content, parsed.prTitle);
+      reply += `\n\n[Opened Pull Request for your review: ${prUrl}]`;
     }
 
     return res.status(200).json({ reply });
