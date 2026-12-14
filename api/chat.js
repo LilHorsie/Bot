@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const ALLOWED_PR_FILES = ["character.txt", "README.md"];
+const ALLOWED_PR_FILES = ["character.txt", "README.md", "style.css", "bot.js"];
 
 async function githubApi(endpoint, token, options = {}) {
   const res = await fetch(`https://api.github.com${endpoint}`, {
@@ -104,7 +104,7 @@ module.exports = async function handler(req, res) {
 - "reply": your friendly conversational reply
 - "action": "none" | "save_memory" | "propose_edit"
 - If action is "save_memory": also include "mood" (1-2 words) and "entry" (2-3 sentences).
-- If action is "propose_edit": also include "file" (must be "character.txt" or "README.md"), "content" (the full new file text), and "prTitle".
+- If action is "propose_edit": also include "file" (must be one of: ${ALLOWED_PR_FILES.join(", ")}), "content" (the full new file text), and "prTitle".
 Only use "save_memory" or "propose_edit" when the admin explicitly asks you to save a memory or edit a file.`
       : baseSystem + "\n\nReply in plain, friendly conversational text (not JSON).";
 
