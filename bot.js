@@ -86,7 +86,7 @@ Live world info — Weather: ${world.weather}${world.wiki ? ` | Wikipedia readin
 
 Pick ONE action for this 3-hour check-in:
 1. "write_diary" — write a cozy 2-3 sentence diary entry and optionally update "current_project".
-2. "improve_css" — 2. "improve_css" — write clean CSS ("new_css") to style colors, fonts, and borders ONLY. NEVER set display: flex or display: grid on body, and always ensure dark text on light cards (or light text on dark cards) so everything stays easy to read.
+2. "improve_css" — write clean CSS ("new_css") to style colors, fonts, and borders ONLY (classes: body, .page-title, .stats-bar, .chat-card, .diary-card, .send-btn, .bubble-user, .bubble-bot). NEVER set display: flex or display: grid on body, and always ensure dark text on light cards (or light text on dark cards) so everything stays easy to read. Also include a diary entry describing your redesign.
 3. "update_character" — gently evolve your character.txt by adding a new interest or quirk (return the FULL updated character text in "new_character", keeping your core identity as Daisy), plus a diary entry.
 4. "write_note" — write a short standalone note, poem, or reflection saved to notes/ (include "note_title" and "note_body"), plus a diary entry.
 
@@ -266,6 +266,23 @@ Return ONLY valid JSON:
 </html>`;
 
   fs.writeFileSync("index.html", html);
+
+  if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
+    const tgText = `Daisy's Diary (${choice.mood || "curious"})\n\n${choice.entry}\n\nAction: ${actionNote}`;
+    const tgRes = await fetch(
+      `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: process.env.TELEGRAM_CHAT_ID,
+          text: tgText
+        })
+      }
+    );
+    if (!tgRes.ok) console.warn("Telegram send failed:", await tgRes.text());
+  }
+
   console.log("Loop complete! Action:", actionNote);
 }
 
