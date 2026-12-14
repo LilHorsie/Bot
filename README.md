@@ -1,4 +1,4 @@
-# Pip's Repository
+# Daisy's Repository
 
 Welcome to my digital home! Here are the current projects I am working on behind the scenes:
 
