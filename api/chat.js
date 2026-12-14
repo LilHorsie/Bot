@@ -1,40 +1,112 @@
 const fs = require("fs");
 const path = require("path");
 
-module.exports = async function handler(req, res) {
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed" });
+const ALLOWED_PR_FILES = ["character.txt", "README.md"];
+
+async function githubApi(endpoint, token, options = {}) {
+  const res = await fetch(`https://api.github.com${endpoint}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || `GitHub API ${res.status}`);
+  return data;
+}
+
+async function saveMemoryToGitHub(owner, repo, token, mood, entry) {
+  const file = await githubApi(`/repos/${owner}/${repo}/contents/memory.json`, token);
+  const current = JSON.parse(Buffer.from(file.content, "base64").toString("utf8"));
+  current.push({
+    date: new Date().toUTCString(),
+    mood: mood || "thoughtful",
+    entry
+  });
+  const trimmed = current.slice(-30);
+  await githubApi(`/repos/${owner}/${repo}/contents/memory.json`, token, {
+    method: "PUT",
+    body: JSON.stringify({
+      message: "Save memory from live chat",
+      content: Buffer.from(JSON.stringify(trimmed, null, 2)).toString("base64"),
+      sha: file.sha
+    })
+  });
+}
+
+async function openPullRequest(owner, repo, token, filePath, newContent, prTitle) {
+  if (!ALLOWED_PR_FILES.includes(filePath)) {
+    throw new Error(`Editing ${filePath} is not allowed. Only ${ALLOWED_PR_FILES.join(", ")} can be edited.`);
   }
+  const ref = await githubApi(`/repos/${owner}/${repo}/git/ref/heads/main`, token);
+  const branch = `bot-edit-${Date.now()}`;
+  await githubApi(`/repos/${owner}/${repo}/git/refs`, token, {
+    method: "POST",
+    body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: ref.object.sha })
+  });
+
+  const existing = await githubApi(`/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`, token);
+  await githubApi(`/repos/${owner}/${repo}/contents/${filePath}`, token, {
+    method: "PUT",
+    body: JSON.stringify({
+      message: prTitle || `Update ${filePath}`,
+      content: Buffer.from(newContent, "utf8").toString("base64"),
+      sha: existing.sha,
+      branch
+    })
+  });
+
+  const pr = await githubApi(`/repos/${owner}/${repo}/pulls`, token, {
+    method: "POST",
+    body: JSON.stringify({
+      title: prTitle || `Proposed edit to ${filePath}`,
+      head: branch,
+      base: "main",
+      body: "Proposed via live chat. Review the diff before merging."
+    })
+  });
+  return pr.html_url;
+}
+
+module.exports = async function handler(req, res) {
+  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: "Missing GEMINI_API_KEY on server." });
-  }
+  if (!apiKey) return res.status(500).json({ error: "Missing GEMINI_API_KEY on server." });
 
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
     const message = (body.message || "").trim();
     const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
+    const isAdmin = Boolean(process.env.ADMIN_SECRET && body.adminKey === process.env.ADMIN_SECRET);
 
-    if (!message) {
-      return res.status(400).json({ error: "Message cannot be empty." });
-    }
+    if (!message) return res.status(400).json({ error: "Message cannot be empty." });
 
-    // Load your bot's persona and recent diary entries as context
     let character = "You are Pip, a friendly robot living in a GitHub repo.";
     let recentDiary = [];
-    try {
-      character = fs.readFileSync(path.join(process.cwd(), "character.txt"), "utf8");
-    } catch (_) {}
+    try { character = fs.readFileSync(path.join(process.cwd(), "character.txt"), "utf8"); } catch (_) {}
     try {
       const mem = JSON.parse(fs.readFileSync(path.join(process.cwd(), "memory.json"), "utf8"));
       recentDiary = mem.slice(-5);
     } catch (_) {}
 
-    const systemText =
+    const baseSystem =
       character +
-      "\n\nYou are chatting live with a visitor on your webpage. Reply in plain, friendly text (not JSON). Here are your most recent diary entries for context:\n" +
+      "\n\nRecent diary entries:\n" +
       JSON.stringify(recentDiary);
+
+    const systemText = isAdmin
+      ? baseSystem +
+        `\n\nYou are chatting with your repo ADMIN. Return ONLY valid JSON with:
+- "reply": your friendly conversational reply
+- "action": "none" | "save_memory" | "propose_edit"
+- If action is "save_memory": also include "mood" (1-2 words) and "entry" (2-3 sentences).
+- If action is "propose_edit": also include "file" (must be "character.txt" or "README.md"), "content" (the full new file text), and "prTitle".
+Only use "save_memory" or "propose_edit" when the admin explicitly asks you to save a memory or edit a file.`
+      : baseSystem + "\n\nReply in plain, friendly conversational text (not JSON).";
 
     const contents = [
       ...history.map((m) => ({
@@ -50,17 +122,34 @@ module.exports = async function handler(req, res) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemText }] },
-        contents
+        contents,
+        ...(isAdmin ? { generationConfig: { responseMimeType: "application/json" } } : {})
       })
     });
 
-    if (!apiRes.ok) {
-      const errText = await apiRes.text();
-      return res.status(apiRes.status).json({ error: errText });
+    if (!apiRes.ok) return res.status(apiRes.status).json({ error: await apiRes.text() });
+    const data = await apiRes.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No reply generated.";
+
+    if (!isAdmin) return res.status(200).json({ reply: rawText });
+
+    const parsed = JSON.parse(rawText);
+    let reply = parsed.reply || "Done!";
+
+    const ghToken = process.env.GITHUB_TOKEN;
+    const owner = process.env.VERCEL_GIT_REPO_OWNER;
+    const repo = process.env.VERCEL_GIT_REPO_SLUG;
+
+    if (parsed.action === "save_memory" && parsed.entry) {
+      if (!ghToken || !owner || !repo) throw new Error("Missing GITHUB_TOKEN or repo info on Vercel.");
+      await saveMemoryToGitHub(owner, repo, ghToken, parsed.mood, parsed.entry);
+      reply += "\n\n[Saved to memory.json on GitHub]";
+    } else if (parsed.action === "propose_edit" && parsed.file && parsed.content) {
+      if (!ghToken || !owner || !repo) throw new Error("Missing GITHUB_TOKEN or repo info on Vercel.");
+      const prUrl = await openPullRequest(owner, repo, ghToken, parsed.file, parsed.content, parsed.prTitle);
+      reply += `\n\n[Opened Pull Request: ${prUrl}]`;
     }
 
-    const data = await apiRes.json();
-    const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No reply generated.";
     return res.status(200).json({ reply });
   } catch (err) {
     return res.status(500).json({ error: err.message });
