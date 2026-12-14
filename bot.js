@@ -1,19 +1,95 @@
 const fs = require("fs");
 
+const clamp = (n, min, max) => Math.max(min, Math.min(max, Math.round(n)));
+const isHex = (s) => typeof s === "string" && /^#[0-9a-fA-F]{6}$/.test(s);
+
+async function githubApi(endpoint, token, options = {}) {
+  const res = await fetch(`https://api.github.com${endpoint}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || `GitHub API ${res.status}`);
+  return data;
+}
+
+// Guardrail: ONLY character.txt can be edited via Pull Request (never bot.js, api/chat.js, or workflows)
+async function proposeCharacterPR(newCharacterText, prTitle) {
+  const token = process.env.GITHUB_TOKEN;
+  const fullRepo = process.env.GITHUB_REPOSITORY; // e.g. "LilHorsie/Bot"
+  if (!token || !fullRepo) throw new Error("Missing GitHub Actions token or repo info.");
+
+  const ref = await githubApi(`/repos/${fullRepo}/git/ref/heads/main`, token);
+  const branch = `bot-character-${Date.now()}`;
+  await githubApi(`/repos/${fullRepo}/git/refs`, token, {
+    method: "POST",
+    body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: ref.object.sha })
+  });
+
+  const existing = await githubApi(`/repos/${fullRepo}/contents/character.txt?ref=${branch}`, token);
+  await githubApi(`/repos/${fullRepo}/contents/character.txt`, token, {
+    method: "PUT",
+    body: JSON.stringify({
+      message: prTitle || "Proposed update to character.txt",
+      content: Buffer.from(newCharacterText, "utf8").toString("base64"),
+      sha: existing.sha,
+      branch
+    })
+  });
+
+  const pr = await githubApi(`/repos/${fullRepo}/pulls`, token, {
+    method: "POST",
+    body: JSON.stringify({
+      title: prTitle || "Pip proposed a character.txt tweak",
+      head: branch,
+      base: "main",
+      body: "Opened automatically by the scheduled bot loop. Review the diff before merging!"
+    })
+  });
+  return pr.html_url;
+}
+
 async function runBot() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Missing GEMINI_API_KEY secret.");
 
+  // 1. Read persona, memory, and state
   const character = fs.readFileSync("character.txt", "utf8");
   const memory = JSON.parse(fs.readFileSync("memory.json", "utf8"));
+  const state = JSON.parse(fs.readFileSync("state.json", "utf8"));
+
+  // 2. Drift stats slightly with plain code so the bot has changing state to react to
+  state.energy = clamp((state.energy ?? 75) + (Math.random() * 24 - 12), 15, 100);
+  state.curiosity = clamp((state.curiosity ?? 80) + (Math.random() * 24 - 10), 20, 100);
+
   const recentMemory = memory.slice(-5);
 
-  const prompt = `Here are your last few diary entries (oldest to newest):
-${JSON.stringify(recentMemory, null, 2)}
+  // 3. Ask Gemini to pick ONE action from the fixed safe menu
+  const prompt = `Current state: ${JSON.stringify(state)}
+Recent diary entries (oldest to newest): ${JSON.stringify(recentMemory)}
+Today's date: ${new Date().toISOString().slice(0, 10)}
 
-Today's date is ${new Date().toISOString().slice(0, 10)}.
-Write a brand new diary entry that builds naturally on your past entries without repeating them.
-Return valid JSON with two fields: "mood" (1-2 words) and "entry" (2-3 sentences).`;
+Pick ONE action from this menu:
+1. "write_diary" — write a short new diary entry (2-3 sentences) and optionally update "current_project".
+2. "update_theme" — pick a fresh, readable light background hex ("bg") and accent hex ("accent") for your page, plus a short diary entry explaining the new look.
+3. "propose_character_tweak" — ONLY occasionally, add one small new interest or quirk to character.txt via Pull Request (return the FULL updated text in "new_character" and a short "pr_title"), plus a diary entry.
+
+Return ONLY valid JSON:
+{
+  "action": "write_diary" | "update_theme" | "propose_character_tweak",
+  "mood": "1-2 words",
+  "entry": "2-3 sentence diary entry",
+  "current_project": "optional short project string",
+  "bg": "optional #RRGGBB light background hex",
+  "accent": "optional #RRGGBB accent hex",
+  "new_character": "optional full character.txt text",
+  "pr_title": "optional PR title"
+}`;
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
   const res = await fetch(url, {
@@ -28,18 +104,48 @@ Return valid JSON with two fields: "mood" (1-2 words) and "entry" (2-3 sentences
 
   if (!res.ok) throw new Error(`API error: ${res.status} ${await res.text()}`);
   const data = await res.json();
-  const result = JSON.parse(data.candidates[0].content.parts[0].text);
+  const choice = JSON.parse(data.candidates[0].content.parts[0].text);
+
+  // 4. Execute the chosen safe action
+  if (choice.current_project) {
+    state.current_project = String(choice.current_project).slice(0, 100);
+  }
+
+  let actionNote = choice.action || "write_diary";
+
+  if (choice.action === "update_theme") {
+    state.theme = state.theme || {};
+    if (isHex(choice.bg)) state.theme.bg = choice.bg;
+    if (isHex(choice.accent)) state.theme.accent = choice.accent;
+    actionNote = "update_theme";
+  } else if (choice.action === "propose_character_tweak" && choice.new_character) {
+    try {
+      const prUrl = await proposeCharacterPR(choice.new_character, choice.pr_title);
+      actionNote = `opened PR (${prUrl})`;
+    } catch (err) {
+      console.warn("Could not open PR (continuing safely):", err.message);
+      actionNote = "write_diary";
+    }
+  }
+
+  // Save updated state.json and memory.json
+  fs.writeFileSync("state.json", JSON.stringify(state, null, 2));
 
   memory.push({
     date: new Date().toUTCString(),
-    mood: result.mood || "curious",
-    entry: result.entry || "Checked in on my repository today."
+    mood: choice.mood || "curious",
+    action: actionNote,
+    entry: choice.entry || "Checked in on my repository today."
   });
   const trimmed = memory.slice(-30);
   fs.writeFileSync("memory.json", JSON.stringify(trimmed, null, 2));
 
+  // 5. Rebuild index.html with live stats, theme colors, chat box, and diary
   const escapeHtml = (s) =>
     String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  const bg = isHex(state.theme?.bg) ? state.theme.bg : "#f8fafc";
+  const accent = isHex(state.theme?.accent) ? state.theme.accent : "#4f46e5";
 
   const cards = [...trimmed]
     .reverse()
@@ -47,7 +153,7 @@ Return valid JSON with two fields: "mood" (1-2 words) and "entry" (2-3 sentences
       (item) => `
       <article style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:12px;">
         <div style="font-size:12px;color:#64748b;margin-bottom:6px;">
-          ${escapeHtml(item.date)} · <strong>Mood:</strong> ${escapeHtml(item.mood)}
+          ${escapeHtml(item.date)} · <strong>Mood:</strong> ${escapeHtml(item.mood)}${item.action ? ` · <strong>Action:</strong> ${escapeHtml(item.action)}` : ""}
         </div>
         <p style="margin:0;line-height:1.6;">${escapeHtml(item.entry)}</p>
       </article>`
@@ -61,9 +167,15 @@ Return valid JSON with two fields: "mood" (1-2 words) and "entry" (2-3 sentences
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Pip's Diary & Live Chat</title>
 </head>
-<body style="font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;max-width:680px;margin:32px auto;padding:0 16px;">
-  <h1 style="margin-bottom:4px;">Pip's Diary</h1>
-  <p style="color:#64748b;margin-top:0;margin-bottom:20px;">Chat live below, or read Pip's automated daily entries.</p>
+<body style="font-family:system-ui,sans-serif;background:${bg};color:#0f172a;max-width:680px;margin:32px auto;padding:0 16px;">
+  <h1 style="margin-bottom:4px;color:${accent};">Pip's Diary</h1>
+  <p style="color:#64748b;margin-top:0;margin-bottom:16px;">Automated loop running every 6 hours + live chat below.</p>
+
+  <section style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 16px;margin-bottom:20px;display:flex;flex-wrap:wrap;gap:16px;font-size:13px;">
+    <div><strong>Energy:</strong> ${state.energy}/100</div>
+    <div><strong>Curiosity:</strong> ${state.curiosity}/100</div>
+    <div><strong>Project:</strong> ${escapeHtml(state.current_project)}</div>
+  </section>
 
   <section style="background:#fff;border:1px solid #cbd5e1;border-radius:14px;padding:16px;margin-bottom:28px;">
     <h2 style="font-size:15px;margin:0 0 12px 0;">Chat with Pip</h2>
@@ -78,7 +190,7 @@ Return valid JSON with two fields: "mood" (1-2 words) and "entry" (2-3 sentences
       <input id="chat-input" type="text" placeholder="Type a message..." autocomplete="off"
         style="flex:1;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;" />
       <button id="send-btn" type="submit"
-        style="background:#4f46e5;color:#fff;border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;">
+        style="background:${accent};color:#fff;border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;">
         Send
       </button>
     </form>
@@ -104,7 +216,7 @@ Return valid JSON with two fields: "mood" (1-2 words) and "entry" (2-3 sentences
       div.style.lineHeight = "1.5";
       div.style.whiteSpace = "pre-wrap";
       if (role === "user") {
-        div.style.background = "#4f46e5";
+        div.style.background = "${accent}";
         div.style.color = "#fff";
         div.style.alignSelf = "flex-end";
       } else {
@@ -154,7 +266,7 @@ Return valid JSON with two fields: "mood" (1-2 words) and "entry" (2-3 sentences
 </html>`;
 
   fs.writeFileSync("index.html", html);
-  console.log("Updated diary and index.html!");
+  console.log("Loop complete! Action:", actionNote);
 }
 
 runBot().catch((err) => {
