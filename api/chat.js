@@ -1,8 +1,9 @@
 const fs = require("fs");
 const path = require("path");
 
-const ALLOWED_PR_FILES = ["character.txt", "README.md", "style.css"];
+const ALLOWED_PR_FILES = ["character.txt", "README.md", "style.css", "knowledge.json"];
 const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
 function findRelevantFacts(question, items) {
   const words = question
     .toLowerCase()
@@ -21,6 +22,7 @@ function findRelevantFacts(question, items) {
     .slice(0, 3)
     .map((x) => x.item);
 }
+
 async function callGemini(apiKey, payload) {
   for (const model of MODELS) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
@@ -82,7 +84,6 @@ async function openPullRequest(owner, repo, token, filePath, newContent, prTitle
     body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: ref.object.sha })
   });
 
-  // Check if file already exists (if not, create it cleanly without throwing 404)
   let existingSha;
   try {
     const existing = await githubApi(`/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`, token);
@@ -127,14 +128,26 @@ module.exports = async function handler(req, res) {
 
     let character = "You are Pip, a friendly robot living in a GitHub repo.";
     let recentDiary = [];
+    let matchedFacts = [];
+
     try { character = fs.readFileSync(path.join(process.cwd(), "character.txt"), "utf8"); } catch (_) {}
     try {
       const mem = JSON.parse(fs.readFileSync(path.join(process.cwd(), "memory.json"), "utf8"));
       recentDiary = mem.slice(-5);
     } catch (_) {}
+    try {
+      const kb = JSON.parse(fs.readFileSync(path.join(process.cwd(), "knowledge.json"), "utf8"));
+      matchedFacts = findRelevantFacts(message, kb);
+    } catch (_) {}
+
+    const kbSection = matchedFacts.length
+      ? "\n\nVerified facts from your knowledge base (use these to answer accurately):\n" +
+        matchedFacts.map((f) => `- ${f.topic}: ${f.fact}`).join("\n")
+      : "\n\nNo matching facts were found in your knowledge base. If the user asks for a specific fact you don't know, say you don't have it in your knowledge base yet instead of guessing.";
 
     const baseSystem =
       character +
+      kbSection +
       "\n\nRecent diary entries:\n" +
       JSON.stringify(recentDiary);
 
