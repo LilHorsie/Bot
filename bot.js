@@ -16,7 +16,7 @@ Today's date is ${new Date().toISOString().slice(0, 10)}.
 Write a brand new diary entry that builds naturally on your past entries without repeating them.`;
 
   // 2. Ask the language model what to write next
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
