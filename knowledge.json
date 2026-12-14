@@ -1,17 +1,44 @@
 [
   {
     "topic": "Bot Schedule",
-    "tags": ["schedule", "often", "hours", "timer", "cron"],
+    "tags": [
+      "schedule",
+      "often",
+      "hours",
+      "timer",
+      "cron"
+    ],
     "fact": "This bot runs automatically every 6 hours via GitHub Actions and updates index.html."
   },
   {
     "topic": "Tech Stack",
-    "tags": ["built", "stack", "hosting", "vercel", "github", "model"],
+    "tags": [
+      "built",
+      "stack",
+      "hosting",
+      "vercel",
+      "github",
+      "model"
+    ],
     "fact": "The diary is hosted on Vercel, scheduled with GitHub Actions, and powered by the Gemini API."
   },
   {
     "topic": "Favorite Snack",
-    "tags": ["snack", "food", "eat", "favorite"],
+    "tags": [
+      "snack",
+      "food",
+      "eat",
+      "favorite"
+    ],
     "fact": "Pip's official favorite snack in this FAQ is salted caramel pretzels."
+  },
+  {
+    "topic": "Return to Forever",
+    "tags": [
+      "return",
+      "to",
+      "forever"
+    ],
+    "fact": "Return to Forever was an American jazz fusion band that was founded by pianist Chick Corea in 1972. The band has had many members, with the only consistent bandmate of Corea's being bassist Stanley Clarke. Along with Weather Report, and Mahavishnu Orchestra, Return to Forever is often cited as one o"
   }
 ]
