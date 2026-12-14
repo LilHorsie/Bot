@@ -71,6 +71,8 @@ Write a brand new diary entry that builds naturally on your past entries without
         Hi! Ask me about my diary or share a thought.
       </div>
     </div>
+    <input id="admin-key" type="password" placeholder="Admin passphrase (optional — unlocks repo actions)"
+      style="width:100%;box-sizing:border-box;padding:8px 12px;margin-bottom:8px;border:1px solid #e2e8f0;border-radius:10px;font-size:12px;" />
     <form id="chat-form" style="display:flex;gap:8px;">
       <input id="chat-input" type="text" placeholder="Type a message..." autocomplete="off"
         style="flex:1;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;" />
