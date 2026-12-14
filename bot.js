@@ -12,7 +12,8 @@ async function runBot() {
 ${JSON.stringify(recentMemory, null, 2)}
 
 Today's date is ${new Date().toISOString().slice(0, 10)}.
-Write a brand new diary entry that builds naturally on your past entries without repeating them.`;
+Write a brand new diary entry that builds naturally on your past entries without repeating them.
+Return valid JSON with two fields: "mood" (1-2 words) and "entry" (2-3 sentences).`;
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
   const res = await fetch(url, {
@@ -90,6 +91,7 @@ Write a brand new diary entry that builds naturally on your past entries without
     const chatLog = document.getElementById("chat-log");
     const chatForm = document.getElementById("chat-form");
     const chatInput = document.getElementById("chat-input");
+    const adminKeyInput = document.getElementById("admin-key");
     const sendBtn = document.getElementById("send-btn");
     const history = [];
 
@@ -100,6 +102,7 @@ Write a brand new diary entry that builds naturally on your past entries without
       div.style.borderRadius = "10px";
       div.style.maxWidth = "85%";
       div.style.lineHeight = "1.5";
+      div.style.whiteSpace = "pre-wrap";
       if (role === "user") {
         div.style.background = "#4f46e5";
         div.style.color = "#fff";
@@ -127,7 +130,11 @@ Write a brand new diary entry that builds naturally on your past entries without
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: text, history: history })
+          body: JSON.stringify({
+            message: text,
+            history: history,
+            adminKey: adminKeyInput.value
+          })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Request failed");
