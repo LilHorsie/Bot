@@ -4,6 +4,35 @@ const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 const clamp = (n, min, max) => Math.max(min, Math.min(max, Math.round(n)));
 const isHex = (s) => typeof s === "string" && /^#[0-9a-fA-F]{6}$/.test(s);
 
+async function getWorldContext() {
+  let weather = "Unknown";
+  let wiki = null;
+
+  try {
+    const wRes = await fetch(
+      "https://api.open-meteo.com/v1/forecast?latitude=1.3521&longitude=103.8198&current_weather=true"
+    );
+    if (wRes.ok) {
+      const wData = await wRes.json();
+      weather = `${wData.current_weather.temperature}°C, wind ${wData.current_weather.windspeed} km/h`;
+    }
+  } catch (_) {}
+
+  try {
+    const kRes = await fetch("https://en.wikipedia.org/api/rest_v1/page/random/summary", {
+      headers: { "User-Agent": "PipDiaryBot/1.0 (https://github.com)" }
+    });
+    if (kRes.ok) {
+      const kData = await kRes.json();
+      if (kData.title && kData.extract) {
+        wiki = { title: kData.title, summary: kData.extract.slice(0, 300) };
+      }
+    }
+  } catch (_) {}
+
+  return { weather, wiki };
+}
+
 async function callGemini(apiKey, payload) {
   for (const model of MODELS) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
@@ -90,14 +119,30 @@ async function runBot() {
   state.energy = clamp((state.energy ?? 75) + (Math.random() * 24 - 12), 15, 100);
   state.curiosity = clamp((state.curiosity ?? 80) + (Math.random() * 24 - 10), 20, 100);
 
+  const world = await getWorldContext();
+
+  // Save the Wikipedia topic Pip just read into knowledge.json (keep latest 30)
+  if (world.wiki) {
+    try {
+      const kb = JSON.parse(fs.readFileSync("knowledge.json", "utf8"));
+      kb.push({
+        topic: world.wiki.title,
+        tags: world.wiki.title.toLowerCase().split(/\s+/),
+        fact: world.wiki.summary
+      });
+      fs.writeFileSync("knowledge.json", JSON.stringify(kb.slice(-30), null, 2));
+    } catch (_) {}
+  }
+
   const recentMemory = memory.slice(-5);
 
   const prompt = `Current state: ${JSON.stringify(state)}
 Recent diary entries (oldest to newest): ${JSON.stringify(recentMemory)}
 Today's date: ${new Date().toISOString().slice(0, 10)}
+Live world info — Weather: ${world.weather}${world.wiki ? ` | Today's Wikipedia reading ("${world.wiki.title}"): ${world.wiki.summary}` : ""}
 
 Pick ONE action from this menu:
-1. "write_diary" — write a short new diary entry (2-3 sentences) and optionally update "current_project".
+1. "write_diary" — write a short new diary entry (2-3 sentences) reacting to your state, the weather, or what you just read on Wikipedia, and optionally update "current_project".
 2. "update_theme" — pick a fresh, readable light background hex ("bg") and accent hex ("accent") for your page, plus a short diary entry explaining the new look.
 3. "propose_character_tweak" — ONLY occasionally, add one small new interest or quirk to character.txt via Pull Request (return the FULL updated text in "new_character" and a short "pr_title"), plus a diary entry.
 
@@ -181,7 +226,7 @@ Return ONLY valid JSON:
 </head>
 <body style="font-family:system-ui,sans-serif;background:${bg};color:#0f172a;max-width:680px;margin:32px auto;padding:0 16px;">
   <h1 style="margin-bottom:4px;color:${accent};">Pip's Diary</h1>
-  <p style="color:#64748b;margin-top:0;margin-bottom:16px;">Automated loop running every 6 hours + live chat below.</p>
+  <p style="color:#64748b;margin-top:0;margin-bottom:16px;">Automated loop running every 3 hours + live chat below.</p>
 
   <section style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 16px;margin-bottom:20px;display:flex;flex-wrap:wrap;gap:16px;font-size:13px;">
     <div><strong>Energy:</strong> ${state.energy}/100</div>
