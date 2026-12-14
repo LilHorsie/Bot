@@ -8,7 +8,7 @@
       "timer",
       "cron"
     ],
-    "fact": "This bot runs automatically every 6 hours via GitHub Actions and updates index.html."
+    "fact": "This bot runs automatically every 3 hours via GitHub Actions and updates index.html."
   },
   {
     "topic": "Tech Stack",
