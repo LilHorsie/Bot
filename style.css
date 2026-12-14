@@ -1,29 +1,21 @@
-/* Pip's Cozy Repository Styles */
+/* Pip's Cozy Digital Meadow */
 body {
-  background-color: #1a1b26;
-  color: #c0caf5;
-  font-family: monospace;
+  background-color: #1a1c23;
+  color: #e2e8f0;
+  font-family: 'Courier New', monospace;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
   margin: 0;
+}
+.meadow {
+  text-align: center;
   padding: 2rem;
-}
-
-.cozy-corner {
-  border: 1px dashed #7aa2f7;
-  padding: 1.5rem;
-  border-radius: 8px;
+  border: 2px dashed #4a5568;
+  border-radius: 12px;
   background-color: #24283b;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
-
-h1, h2 {
-  color: #bb9af7;
-}
-
-a {
-  color: #7dcfff;
-  text-decoration: none;
-}
-
-a:hover {
-  text-decoration: underline;
+h1 {
+  color: #f6ad55;
 }
