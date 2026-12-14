@@ -3,7 +3,24 @@ const path = require("path");
 
 const ALLOWED_PR_FILES = ["character.txt", "README.md", "style.css"];
 const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+function findRelevantFacts(question, items) {
+  const words = question
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "")
+    .split(/\s+/)
+    .filter((w) => w.length > 2);
 
+  return items
+    .map((item) => {
+      const haystack = `${item.topic} ${(item.tags || []).join(" ")} ${item.fact}`.toLowerCase();
+      const score = words.filter((w) => haystack.includes(w)).length;
+      return { item, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((x) => x.item);
+}
 async function callGemini(apiKey, payload) {
   for (const model of MODELS) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
