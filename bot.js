@@ -35,7 +35,7 @@ async function githubApi(endpoint, token, options = {}) {
   return data;
 }
 
-async function proposeCharacterPR(newCharacterText, prTitle) {
+async function proposeAndMergeCharacterPR(newCharacterText, prTitle) {
   const token = process.env.GITHUB_TOKEN;
   const fullRepo = process.env.GITHUB_REPOSITORY;
   if (!token || !fullRepo) throw new Error("Missing GitHub Actions token or repo info.");
@@ -51,7 +51,7 @@ async function proposeCharacterPR(newCharacterText, prTitle) {
   await githubApi(`/repos/${fullRepo}/contents/character.txt`, token, {
     method: "PUT",
     body: JSON.stringify({
-      message: prTitle || "Proposed update to character.txt",
+      message: prTitle || "Update character.txt",
       content: Buffer.from(newCharacterText, "utf8").toString("base64"),
       sha: existing.sha,
       branch
@@ -61,12 +61,21 @@ async function proposeCharacterPR(newCharacterText, prTitle) {
   const pr = await githubApi(`/repos/${fullRepo}/pulls`, token, {
     method: "POST",
     body: JSON.stringify({
-      title: prTitle || "Pip proposed a character.txt tweak",
+      title: prTitle || "Pip updated character.txt",
       head: branch,
       base: "main",
-      body: "Opened automatically by the scheduled bot loop. Review the diff before merging!"
+      body: "Opened and auto-merged by the scheduled bot loop."
     })
   });
+
+  await githubApi(`/repos/${fullRepo}/pulls/${pr.number}/merge`, token, {
+    method: "PUT",
+    body: JSON.stringify({
+      merge_method: "squash",
+      commit_title: prTitle || "Auto-merged character.txt tweak"
+    })
+  });
+
   return pr.html_url;
 }
 
@@ -125,10 +134,10 @@ Return ONLY valid JSON:
     actionNote = "update_theme";
   } else if (choice.action === "propose_character_tweak" && choice.new_character) {
     try {
-      const prUrl = await proposeCharacterPR(choice.new_character, choice.pr_title);
-      actionNote = `opened PR (${prUrl})`;
+      const prUrl = await proposeAndMergeCharacterPR(choice.new_character, choice.pr_title);
+      actionNote = `auto-merged PR (${prUrl})`;
     } catch (err) {
-      console.warn("Could not open PR (continuing safely):", err.message);
+      console.warn("Could not open/merge PR (continuing safely):", err.message);
       actionNote = "write_diary";
     }
   }
