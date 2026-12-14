@@ -73,10 +73,14 @@ async function saveMemoryToGitHub(owner, repo, token, mood, entry) {
   });
 }
 
-async function openPullRequest(owner, repo, token, filePath, newContent, prTitle) {
+async function openAndMergePR(owner, repo, token, filePath, newContent, prTitle) {
   if (!ALLOWED_PR_FILES.includes(filePath)) {
     throw new Error(`Editing ${filePath} is not allowed. Only ${ALLOWED_PR_FILES.join(", ")} can be edited.`);
   }
+  if (filePath.endsWith(".json")) {
+    JSON.parse(newContent); // Validates JSON before touching GitHub
+  }
+
   const ref = await githubApi(`/repos/${owner}/${repo}/git/ref/heads/main`, token);
   const branch = `bot-edit-${Date.now()}`;
   await githubApi(`/repos/${owner}/${repo}/git/refs`, token, {
@@ -103,12 +107,21 @@ async function openPullRequest(owner, repo, token, filePath, newContent, prTitle
   const pr = await githubApi(`/repos/${owner}/${repo}/pulls`, token, {
     method: "POST",
     body: JSON.stringify({
-      title: prTitle || `Proposed edit to ${filePath}`,
+      title: prTitle || `Auto-edit ${filePath}`,
       head: branch,
       base: "main",
-      body: "Proposed via live chat. Review the diff before merging."
+      body: "Opened and auto-merged via live chat."
     })
   });
+
+  await githubApi(`/repos/${owner}/${repo}/pulls/${pr.number}/merge`, token, {
+    method: "PUT",
+    body: JSON.stringify({
+      merge_method: "squash",
+      commit_title: prTitle || `Auto-merged ${filePath}`
+    })
+  });
+
   return pr.html_url;
 }
 
@@ -191,8 +204,8 @@ Only use "save_memory" or "propose_edit" when the admin explicitly asks you to s
       reply += "\n\n[Saved to memory.json on GitHub]";
     } else if (parsed.action === "propose_edit" && parsed.file && parsed.content) {
       if (!ghToken || !owner || !repo) throw new Error("Missing GITHUB_TOKEN or repo info on Vercel.");
-      const prUrl = await openPullRequest(owner, repo, ghToken, parsed.file, parsed.content, parsed.prTitle);
-      reply += `\n\n[Opened Pull Request: ${prUrl}]`;
+      const prUrl = await openAndMergePR(owner, repo, ghToken, parsed.file, parsed.content, parsed.prTitle);
+      reply += `\n\n[Auto-merged PR: ${prUrl}]`;
     }
 
     return res.status(200).json({ reply });
