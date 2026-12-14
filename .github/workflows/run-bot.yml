@@ -3,18 +3,19 @@ name: Run AI Diary Bot
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 */3 * * *" # Runs every 6 hours while you sleep
+    - cron: "0 */3 * * *" # Runs every 3 hours
   push:
     branches:
       - main
     paths-ignore:
       - "memory.json"
       - "state.json"
+      - "knowledge.json"
       - "index.html"
 
 permissions:
   contents: write
-  pull-requests: write # Lets bot.js open Pull Requests for character.txt
+  pull-requests: write
 
 jobs:
   diary:
@@ -38,5 +39,5 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add memory.json state.json index.html
+          git add memory.json state.json knowledge.json index.html
           git diff --staged --quiet || (git commit -m "Bot loop update" && git push)
