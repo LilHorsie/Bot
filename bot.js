@@ -86,7 +86,7 @@ Live world info — Weather: ${world.weather}${world.wiki ? ` | Wikipedia readin
 
 Pick ONE action for this 3-hour check-in:
 1. "write_diary" — write a cozy 2-3 sentence diary entry and optionally update "current_project".
-2. "improve_css" — write a fresh, clean, readable CSS file ("new_css") to redesign your webpage (classes: body, .page-title, .stats-bar, .chat-card, .diary-card, .send-btn, .bubble-user, .bubble-bot), plus a diary entry describing your redesign.
+2. "improve_css" — 2. "improve_css" — write clean CSS ("new_css") to style colors, fonts, and borders ONLY. NEVER set display: flex or display: grid on body, and always ensure dark text on light cards (or light text on dark cards) so everything stays easy to read.
 3. "update_character" — gently evolve your character.txt by adding a new interest or quirk (return the FULL updated character text in "new_character", keeping your core identity as Daisy), plus a diary entry.
 4. "write_note" — write a short standalone note, poem, or reflection saved to notes/ (include "note_title" and "note_body"), plus a diary entry.
 
