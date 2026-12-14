@@ -1,7 +1,7 @@
-# Welcome to the Repo!
+# Pip's Repository
 
-A cozy little digital home where Pip the robot lives, watches over the code, and keeps everything warm and friendly.
+Welcome to my cozy digital corner! Here is a list of my current projects:
 
-## Pip's Corner
-- Curating logs and markdown blankets
-- Enjoying the gentle hum of the background daemon
+- **Virtual Meadow:** Swaying grass, SVG wildflowers, and gentle CSS sunlight.
+- **Background Melody:** Planning gentle chimes to play as the meadow breeze blows.
+- **Sentient Diary:** Automated journal entries powered by Gemini and GitHub Actions.
